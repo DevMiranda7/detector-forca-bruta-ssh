@@ -1,67 +1,96 @@
+import argparse
 import re
-from collections import defaultdict
+import time
+from collections import defaultdict, deque
 from datetime import datetime, timedelta
 
-LOG = "/var/log/auth.log"
-LIMITE = 5
-JANELA = timedelta(minutes=2)
-
+PREFIXO = r"^(?P<horario>\S+) \S+ sshd(?:-session)?\[\d+\]: "
 PADRAO = re.compile(
-    r"^(?P<horario>\S+) \S+ sshd(?:-session)?\[\d+\]: "
+    PREFIXO +
     r"(?P<resultado>Failed|Accepted) \S+ for (?:invalid user )?"
     r"(?P<usuario>.*) from (?P<ip>\S+) port \d+ ssh2(?::.*)?$"
 )
+REPETIDA = re.compile(PREFIXO.replace("?P<horario>", "") +
+                      r"message repeated (\d+) times: \[ (.*)\]$")
 
 
-def ler_eventos(caminho):
-    eventos = []
-    with open(caminho, encoding="utf-8", errors="replace") as arquivo:
-        for linha in arquivo:
-            achado = PADRAO.search(linha.rstrip("\n"))
-            if achado:
-                evento = achado.groupdict()
-                evento["horario"] = datetime.fromisoformat(evento["horario"])
-                eventos.append(evento)
-    return eventos
+def interpretar(linha):
+    """Devolve a lista de eventos contidos em uma linha do log."""
+    linha = linha.rstrip("\n")
+    vezes = 1
+    repetida = REPETIDA.search(linha)
+    if repetida:  # o rsyslog agrupa linhas iguais
+        vezes = int(repetida.group(1))
+        inicio = linha[:linha.index("message repeated")]
+        linha = inicio + repetida.group(2)
+    achado = PADRAO.search(linha)
+    if not achado:
+        return []
+    evento = achado.groupdict()
+    evento["horario"] = datetime.fromisoformat(evento["horario"])
+    return [evento] * vezes
 
 
-def detectar(eventos):
-    por_ip = defaultdict(list)
-    for evento in eventos:
-        por_ip[evento["ip"]].append(evento)
+class Detector:
+    def __init__(self, limite, janela):
+        self.limite = limite
+        self.janela = janela
+        self.falhas = defaultdict(deque)
+        self.alertados = set()
 
-    alertas = []
-    for ip, lista in por_ip.items():
-        lista.sort(key=lambda e: e["horario"])
-        falhas = [e for e in lista if e["resultado"] == "Failed"]
-        inicio, pico, disparo = 0, 0, None
+    def processar(self, e):
+        ip, quando = e["ip"], e["horario"]
+        if e["resultado"] == "Accepted":
+            if ip in self.alertados:
+                print(f"[CRÍTICO] {quando:%d/%m %H:%M:%S} {ip}: "
+                      f"login bem-sucedido como '{e['usuario']}' após ataque", flush=True)
+            return
+        fila = self.falhas[ip]
+        fila.append(quando)
+        while quando - fila[0] > self.janela:
+            fila.popleft()
+        if len(fila) == 1:
+            self.alertados.discard(ip)  # ficou quieto, pode alertar de novo
+        if len(fila) >= self.limite and ip not in self.alertados:
+            self.alertados.add(ip)
+            print(f"[ALERTA]  {quando:%d/%m %H:%M:%S} {ip}: "
+                  f"{len(fila)} falhas (último usuário: '{e['usuario']}')", flush=True)
 
-        for fim, falha in enumerate(falhas):
-            while falha["horario"] - falhas[inicio]["horario"] > JANELA:
-                inicio += 1
-            quantidade = fim - inicio + 1
-            pico = max(pico, quantidade)
-            if quantidade >= LIMITE and disparo is None:
-                disparo = falha["horario"]
 
-        if disparo:
-            alertas.append({
-                "ip": ip,
-                "pico": pico,
-                "disparo": disparo,
-                "usuarios": sorted({e["usuario"] for e in falhas}),
-                "sucesso": any(e["resultado"] == "Accepted" and e["horario"] >= disparo
-                               for e in lista),
-            })
-    return alertas
+def seguir(arquivo, detector):
+    arquivo.seek(0, 2)  # vai para o fim: só eventos novos
+    while True:
+        posicao = arquivo.tell()
+        linha = arquivo.readline()
+        if not linha.endswith("\n"):  # nada novo ou linha incompleta
+            arquivo.seek(posicao)
+            time.sleep(1)
+            continue
+        for evento in interpretar(linha):
+            detector.processar(evento)
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Detector de força bruta SSH")
+    ap.add_argument("--log", default="/var/log/auth.log", help="arquivo de log")
+    ap.add_argument("--limite", type=int, default=5, help="falhas para alertar")
+    ap.add_argument("--janela", type=int, default=120, help="janela em segundos")
+    ap.add_argument("--seguir", action="store_true", help="monitorar em tempo real")
+    args = ap.parse_args()
+
+    detector = Detector(args.limite, timedelta(seconds=args.janela))
+    with open(args.log, encoding="utf-8", errors="replace") as arquivo:
+        if args.seguir:
+            print("Monitorando... (Ctrl+C para sair)", flush=True)
+            try:
+                seguir(arquivo, detector)
+            except KeyboardInterrupt:
+                print("\nEncerrado.")
+        else:
+            for linha in arquivo:
+                for evento in interpretar(linha):
+                    detector.processar(evento)
 
 
 if __name__ == "__main__":
-    alertas = detectar(ler_eventos(LOG))
-    if not alertas:
-        print("Nenhum ataque detectado.")
-    for a in alertas:
-        print(f"[ALERTA] {a['ip']}: {a['pico']} falhas em até 2 min "
-              f"(disparo em {a['disparo']:%d/%m %H:%M:%S})")
-        print(f"  Usuários tentados: {', '.join(a['usuarios'])}")
-        print(f"  Login bem-sucedido depois: {'SIM' if a['sucesso'] else 'NÃO'}")
+    main()
