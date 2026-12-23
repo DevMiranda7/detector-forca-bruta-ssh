@@ -10,7 +10,7 @@ PADRAO = re.compile(
     r"(?P<resultado>Failed|Accepted) \S+ for (?:invalid user )?"
     r"(?P<usuario>.*) from (?P<ip>\S+) port \d+ ssh2(?::.*)?$"
 )
-REPETIDA = re.compile(PREFIXO.replace("?P<horario>", "") +
+REPETIDA = re.compile(PREFIXO.replace("?P<horario>", "?:") +
                       r"message repeated (\d+) times: \[ (.*)\]$")
 
 
