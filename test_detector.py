@@ -46,7 +46,7 @@ class TestDetector(unittest.TestCase):
 
     def test_ip_forjado_no_usuario(self):
         falsa = FALHA.replace("user teste", "user x from 8.8.8.8 port 22 ssh2")
-        self.assertEqual(interpretar(linha(0, falsa))[0]["ip"], "10.0.0.5")
+        self.assertEqual(interpretar(linha(0, falsa))[0].ip, "10.0.0.5")
 
 
 if __name__ == "__main__":
