@@ -5,14 +5,14 @@ from collections import defaultdict, deque
 from datetime import datetime, timedelta
 from evento import Evento
 PREFIXO = r"^(?P<horario>\S+) \S+ sshd(?:-session)?\[\d+\]: "
-PADRAO = re.compile(
-    PREFIXO +
+MENSAGEM = (
     r"(?P<resultado>Failed|Accepted) \S+ for (?:invalid user )?"
     r"(?P<usuario>.*) from (?P<ip>\S+) port \d+ ssh2(?::.*)?$"
 )
+PADRAO = re.compile(PREFIXO + MENSAGEM)
+PADRAO_WINDOWS = re.compile(r"^sshd(?:-session)?: " + MENSAGEM)
 REPETIDA = re.compile(PREFIXO.replace("?P<horario>", "?:") +
                       r"message repeated (\d+) times: \[ (.*)\]$")
-
 
 def interpretar(linha):
     """Devolve a lista de eventos contidos em uma linha do log."""
@@ -34,6 +34,20 @@ def interpretar(linha):
         sucesso=dados["resultado"] == "Accepted",
     )
     return [evento] * vezes
+
+def interpretar_windows(mensagem, momento):
+    """Converter uma mensagem do OpenSSH no Windows em eventos."""
+    achado = PADRAO_WINDOWS.search(mensagem)
+    if not achado:
+        return[]
+    dados = achado.groupdict()
+    evento = Evento(
+        momento=momento,
+        ip=dados["ip"],
+        usuario=dados["usuario"],
+        sucesso=dados["resultado"] == "Accepted",
+    )
+    return [evento]
 
 
 class Detector:
