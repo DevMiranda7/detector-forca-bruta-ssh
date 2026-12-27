@@ -1,3 +1,4 @@
+import argparse
 import subprocess
 import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta
@@ -29,7 +30,12 @@ def ler_log(quantidade=1000):
 
 
 def main():
-    detector = Detector(3, timedelta(seconds=120))
+    ap = argparse.ArgumentParser(description="Detector de força bruta SSH (Windows)")
+    ap.add_argument("--limite", type=int, default=5, help="falhas para alertar")
+    ap.add_argument("--janela", type=int, default=120, help="janela em segundos")
+    args = ap.parse_args()
+
+    detector = Detector(args.limite, timedelta(seconds=args.janela))
     eventos = converter_xml(ler_log())
     for evento in sorted(eventos, key=lambda e: e.momento):
         detector.processar(evento)
