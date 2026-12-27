@@ -2,8 +2,8 @@ import io
 import unittest
 from contextlib import redirect_stdout
 from datetime import datetime, timedelta, timezone
-
-from detector import Detector, interpretar
+ 
+from detector import Detector, interpretar, interpretar_windows
 
 FALHA = "Failed password for invalid user teste from 10.0.0.5 port 4000 ssh2"
 SUCESSO = "Accepted password for luan from 10.0.0.5 port 4001 ssh2"
@@ -46,7 +46,16 @@ class TestDetector(unittest.TestCase):
 
     def test_ip_forjado_no_usuario(self):
         falsa = FALHA.replace("user teste", "user x from 8.8.8.8 port 22 ssh2")
-        self.assertEqual(interpretar(linha(0, falsa))[0]["ip"], "10.0.0.5")
+        self.assertEqual(interpretar(linha(0, falsa))[0].ip, "10.0.0.5")
+
+    def test_falha_no_windows(self):
+        momento = datetime(2026, 12, 27, 10, 43, 1)
+        mensagem = "sshd: Failed password for invalid user teste from ::1 port 61351 ssh2"
+        evento = interpretar_windows(mensagem, momento) [0]
+        self.assertEqual(evento.ip, "::1")
+        self.assertEqual(evento.usuario, "teste")
+        self.assertFalse(evento.sucesso)
+ 
 
 
 if __name__ == "__main__":

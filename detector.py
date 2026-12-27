@@ -3,16 +3,16 @@ import re
 import time
 from collections import defaultdict, deque
 from datetime import datetime, timedelta
-
+from evento import Evento
 PREFIXO = r"^(?P<horario>\S+) \S+ sshd(?:-session)?\[\d+\]: "
-PADRAO = re.compile(
-    PREFIXO +
+MENSAGEM = (
     r"(?P<resultado>Failed|Accepted) \S+ for (?:invalid user )?"
     r"(?P<usuario>.*) from (?P<ip>\S+) port \d+ ssh2(?::.*)?$"
 )
+PADRAO = re.compile(PREFIXO + MENSAGEM)
+PADRAO_WINDOWS = re.compile(r"^sshd(?:-session)?: " + MENSAGEM)
 REPETIDA = re.compile(PREFIXO.replace("?P<horario>", "?:") +
                       r"message repeated (\d+) times: \[ (.*)\]$")
-
 
 def interpretar(linha):
     """Devolve a lista de eventos contidos em uma linha do log."""
@@ -26,9 +26,28 @@ def interpretar(linha):
     achado = PADRAO.search(linha)
     if not achado:
         return []
-    evento = achado.groupdict()
-    evento["horario"] = datetime.fromisoformat(evento["horario"])
+    dados = achado.groupdict()
+    evento = Evento(
+        momento=datetime.fromisoformat(dados["horario"]),
+        ip=dados["ip"],
+        usuario=dados["usuario"],
+        sucesso=dados["resultado"] == "Accepted",
+    )
     return [evento] * vezes
+
+def interpretar_windows(mensagem, momento):
+    """Converter uma mensagem do OpenSSH no Windows em eventos."""
+    achado = PADRAO_WINDOWS.search(mensagem)
+    if not achado:
+        return[]
+    dados = achado.groupdict()
+    evento = Evento(
+        momento=momento,
+        ip=dados["ip"],
+        usuario=dados["usuario"],
+        sucesso=dados["resultado"] == "Accepted",
+    )
+    return [evento]
 
 
 class Detector:
@@ -39,11 +58,11 @@ class Detector:
         self.alertados = set()
 
     def processar(self, e):
-        ip, quando = e["ip"], e["horario"]
-        if e["resultado"] == "Accepted":
+        ip, quando = e.ip, e.momento
+        if e.sucesso:
             if ip in self.alertados:
                 print(f"[CRÍTICO] {quando:%d/%m %H:%M:%S} {ip}: "
-                      f"login bem-sucedido como '{e['usuario']}' após ataque", flush=True)
+                      f"login bem-sucedido como '{e.usuario}' após ataque", flush=True)
             return
         fila = self.falhas[ip]
         fila.append(quando)
@@ -54,7 +73,7 @@ class Detector:
         if len(fila) >= self.limite and ip not in self.alertados:
             self.alertados.add(ip)
             print(f"[ALERTA]  {quando:%d/%m %H:%M:%S} {ip}: "
-                  f"{len(fila)} falhas (último usuário: '{e['usuario']}')", flush=True)
+                  f"{len(fila)} falhas (último usuário: '{e.usuario}')", flush=True)
 
 
 def seguir(arquivo, detector):
