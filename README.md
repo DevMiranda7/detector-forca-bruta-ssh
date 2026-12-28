@@ -25,6 +25,7 @@ Requer o OpenSSH Server e permissão para ler o log `OpenSSH/Operational`.
 
 ```powershell
 python leitor_windows.py                  # analisa os últimos 1000 eventos
+python leitor_windows.py --seguir         # tempo real
 python leitor_windows.py --limite 3 --janela 60
 ```
 
@@ -45,5 +46,5 @@ O login bem-sucedido após ataque não foi testado com dados reais no Windows.
 - Não correlaciona ataques distribuídos entre vários IPs
 - No modo `--seguir`, não acompanha a rotação do arquivo de log
 - Apenas detecta, não bloqueia
-- No Windows, não há monitoramento em tempo real (`--seguir`)
+- No Windows, o `--seguir` consulta o log a cada 5 segundos e não analisa o que ocorreu com o programa fechado
 - No Windows, analisa apenas os últimos 1000 eventos do log

@@ -7,7 +7,7 @@ from evento import Evento
 PREFIXO = r"^(?P<horario>\S+) \S+ sshd(?:-session)?\[\d+\]: "
 MENSAGEM = (
     r"(?P<resultado>Failed|Accepted) \S+ for (?:invalid user )?"
-    r"(?P<usuario>.*) from (?P<ip>\S+) port \d+ ssh2(?::.*)?$"
+    r"(?P<usuario>.*) from (?P<ip>\S+) port (?P<porta>\d+) ssh2(?::.*)?$"
 )
 PADRAO = re.compile(PREFIXO + MENSAGEM)
 PADRAO_WINDOWS = re.compile(r"^sshd(?:-session)?: " + MENSAGEM)
@@ -32,6 +32,7 @@ def interpretar(linha):
         ip=dados["ip"],
         usuario=dados["usuario"],
         sucesso=dados["resultado"] == "Accepted",
+        porta=int(dados["porta"]),
     )
     return [evento] * vezes
 
@@ -46,6 +47,7 @@ def interpretar_windows(mensagem, momento):
         ip=dados["ip"],
         usuario=dados["usuario"],
         sucesso=dados["resultado"] == "Accepted",
+        porta=int(dados["porta"]),
     )
     return [evento]
 
@@ -58,7 +60,7 @@ class Detector:
         self.alertados = set()
 
     def processar(self, e):
-        ip, quando = e.ip, e.momento
+        ip, quando, porta = e.ip, e.momento, e.porta
         if e.sucesso:
             if ip in self.alertados:
                 print(f"[CRÍTICO] {quando:%d/%m %H:%M:%S} {ip}: "
@@ -72,7 +74,7 @@ class Detector:
             self.alertados.discard(ip)  # ficou quieto, pode alertar de novo
         if len(fila) >= self.limite and ip not in self.alertados:
             self.alertados.add(ip)
-            print(f"[ALERTA]  {quando:%d/%m %H:%M:%S} {ip}: "
+            print(f"[ALERTA]  {quando:%d/%m %H:%M:%S} {ip} (porta de origem {porta}): "
                   f"{len(fila)} falhas (último usuário: '{e.usuario}')", flush=True)
 
 
