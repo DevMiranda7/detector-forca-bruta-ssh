@@ -8,3 +8,4 @@ class Evento:
     ip: str
     usuario: str
     sucesso: bool
+    porta: int
